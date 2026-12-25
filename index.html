@@ -19,14 +19,9 @@ details{border-top:1px solid var(--line);padding:8px 0}details details{margin-le
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
 .grid button{padding:4px;font-size:.75rem;overflow:hidden}.grid img{width:100%;aspect-ratio:5/7;filter:grayscale(1);opacity:.35}
 .grid .own{border:2px solid #2a9d4b}.grid .own img{filter:none;opacity:1}
-dialog{width:min(92vw,420px);max-height:88vh;border:1px solid var(--line);border-radius:12px;padding:16px}
-dialog::backdrop{background:#000a}dialog img{display:block;width:60%;margin:8px auto}
-table{width:100%;border-collapse:collapse;margin:8px 0}td,th{padding:4px;border-top:1px solid var(--line);text-align:right}td:first-child{text-align:left}
-.card img{cursor:pointer}
 </style>
 </head>
 <body>
-<dialog id="dlg"></dialog>
 <h1>Min Pokémonsamling</h1>
 <div id="total">–</div>
 <label>Valuta: <select id="cur"><option value="NOK">NOK (kr)</option><option value="USD">USD ($)</option></select></label><br>
@@ -79,61 +74,29 @@ function render(){
     sel.value=c.variant;sel.onchange=()=>{c.variant=sel.value;snapshot();save();render()};
     const del=el('button',{textContent:'Fjern'});
     del.onclick=()=>{if(confirm('Fjerne '+c.name+'?')){S.cards.splice(i,1);snapshot();save();render()}};
-    const pic=img(c.image);pic.onclick=()=>show(c.id);
-    const sell=el('button',{textContent:'Selg 1'});sell.onclick=()=>removeOne(c.id,c.variant);
-    return el('div',{className:'card'},pic,el('div',{className:'info'},
+    return el('div',{className:'card'},img(c.image),el('div',{className:'info'},
       el('b',{},c.name),el('br'),el('small',{},`${c.set} · #${c.localId}`),
       el('div',{},`${money(unit)} per stk · ${money(unit==null?null:unit*c.qty)} totalt`),
-      el('div',{className:'row'},qty,sel,sell,del)));
+      el('div',{className:'row'},qty,sel,del)));
   }));
 }
 async function refresh(){
   $('status').textContent='Henter priser …';
-  await rates();
+  try{const r=(await get('https://api.frankfurter.dev/v1/latest?base=EUR&symbols=NOK,USD')).rates;S.rate=r.NOK;S.usd=r.USD}catch{}
   let failed=0;
   for(const c of S.cards){try{c.pricing=(await get(`${API}/${encodeURIComponent(c.id)}`)).pricing}catch{failed++}}
   if(!failed){S.day=today();snapshot()}
   save();render();
   if(failed)$('status').textContent=`Kunne ikke oppdatere ${failed} kort. Viser forrige pris.`;
 }
-function add(d,variant){
-  const old=S.cards.find(c=>c.id===d.id&&c.variant===variant);
-  if(old){old.qty++;old.pricing=d.pricing}
-  else S.cards.push({id:d.id,name:d.name,set:d.set?.name||'',localId:d.localId,image:d.image,pricing:d.pricing,qty:1,variant});
-  snapshot();save();render();stale();
-}
-function removeOne(id,variant){
-  const i=S.cards.findIndex(c=>c.id===id&&c.variant===variant);if(i<0)return;
-  if(S.cards[i].qty>1)S.cards[i].qty--;
-  else if(confirm('Dette er ditt siste eksemplar. Fjerne det fra samlingen?'))S.cards.splice(i,1);
-  else return;
-  snapshot();save();render();
-}
-async function show(id){
-  const dlg=$('dlg'),close=el('button',{textContent:'Lukk'});close.onclick=()=>dlg.close();
-  dlg.dataset.id=id;dlg.replaceChildren('Laster …',el('br'),close);if(!dlg.open)dlg.showModal();
-  let d;
-  try{[d]=await Promise.all([get(`${API}/${encodeURIComponent(id)}`),fx()?null:rates()])}
-  catch{if(dlg.dataset.id===id)dlg.replaceChildren('Kunne ikke hente kortet. ',close);return}
-  if(dlg.dataset.id!==id)return;
-  const c=d.pricing?.cardmarket;
-  const info=[['Sett',d.set?.name],['Nummer',d.localId],['Sjeldenhet',d.rarity],['Kategori',d.category],['Type',d.types?.join(', ')],['HP',d.hp],['Stadium',d.stage],['Illustratør',d.illustrator]].filter(r=>r[1]);
-  const prices=[['Trend','trend'],['Laveste','low'],['Snitt','avg'],['Snitt 7 dager','avg7'],['Snitt 30 dager','avg30']];
-  const row=(cells,tag='td')=>el('tr',{},...cells.map(x=>el(tag,{},String(x))));
-  const own=el('div',{});
-  const paintOwn=()=>own.replaceChildren(...[['normal','Standard'],['foil','Reverse/foil']].map(([v,label])=>{
-    const q=S.cards.find(x=>x.id===id&&x.variant===v)?.qty||0;
-    const minus=el('button',{textContent:'− Selg/fjern',disabled:!q}),plus=el('button',{textContent:'+ Legg til'});
-    minus.onclick=()=>{removeOne(id,v);paintOwn()};plus.onclick=()=>{add(d,v);paintOwn()};
-    return el('div',{className:'row'},el('b',{},`${label}: ${q} stk`),minus,plus)}));
-  paintOwn();
-  dlg.replaceChildren(close,img(d.image),el('h2',{},d.name),
-    el('table',{},...info.map(r=>row(r))),
-    el('table',{},row(['Pris','Standard','Reverse/foil'],'th'),...prices.map(([label,k])=>row([label,money(c?.[k]||null),money(c?.[k+'-holo']||null)]))),
-    own);
-}
-async function rates(){
-  try{const r=(await get('https://api.frankfurter.dev/v1/latest?base=EUR&symbols=NOK,USD')).rates;S.rate=r.NOK;S.usd=r.USD;save()}catch{}
+async function add(id){
+  try{
+    const d=await get(`${API}/${encodeURIComponent(id)}`);
+    const old=S.cards.find(c=>c.id===id&&c.variant==='normal');
+    if(old)old.qty++;
+    else S.cards.push({id,name:d.name,set:d.set?.name||'',localId:d.localId,image:d.image,pricing:d.pricing,qty:1,variant:'normal'});
+    $('results').replaceChildren();await refresh();
+  }catch{$('status').textContent='Kunne ikke hente kortet. Prøv igjen.'}
 }
 const BASE=API.replace('/cards','');
 const setOf=c=>c.id.slice(0,c.id.lastIndexOf('-'));
@@ -154,9 +117,10 @@ function setFolder(box,set){
     const d=await get(`${BASE}/sets/${encodeURIComponent(set.id)}`);
     const grid=el('div',{className:'grid'},...d.cards.map(k=>{
       const b=el('button',{},img(k.image),el('div',{},`#${k.localId} ${k.name}`));
-      const m=()=>{const q=S.cards.filter(c=>c.id===k.id).reduce((a,c)=>a+c.qty,0);b.className=q?'own':'';b.title=q?`Du har ${q}`:'Vis kortet'};
+      const m=()=>{const q=S.cards.filter(c=>c.id===k.id).reduce((a,c)=>a+c.qty,0);b.className=q?'own':'';b.title=q?`Du har ${q}`:'Legg til'};
       marks.push(m);m();
-      b.onclick=()=>show(k.id);
+      b.onclick=()=>{const q=S.cards.filter(c=>c.id===k.id).reduce((a,c)=>a+c.qty,0);
+        if(!q||confirm(`Du har ${q} av ${k.name}. Legge til én til?`))add(k.id)};
       return b}));
     body.replaceChildren(grid);
   });
@@ -175,8 +139,8 @@ $('search').onsubmit=async e=>{
   try{
     const hits=await get(`${API}?name=${encodeURIComponent($('q').value.trim())}`);
     $('results').replaceChildren(el('small',{},hits.length?`${hits.length} treff${hits.length>60?', viser 60. Skriv mer presist.':''}`:'Ingen treff'),
-      ...hits.slice(0,60).map(h=>{const b=el('button',{textContent:'Vis'}),pic=img(h.image);b.onclick=pic.onclick=()=>show(h.id);
-        return el('div',{className:'card'},pic,el('div',{className:'info'},el('b',{},h.name),el('br'),el('small',{},h.id)),b)}));
+      ...hits.slice(0,60).map(h=>{const b=el('button',{textContent:'Legg til'});b.onclick=()=>add(h.id);
+        return el('div',{className:'card'},img(h.image),el('div',{className:'info'},el('b',{},h.name),el('br'),el('small',{},h.id)),b)}));
   }catch{$('results').textContent='Søket feilet. Sjekk nettforbindelsen.'}
 };
 $('refresh').onclick=refresh;
